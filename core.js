@@ -90,6 +90,7 @@ for(const w of workouts){
   w.origin='original';
   if(stationSets[w.id])w.drills=stationSets[w.id].map(s=>({...w.drills[0],spot:s}));
   if(w.id===31){w.target=50;continue}
+  if([16,29,30,36].includes(w.id)){const extra=['Left elbow','Right elbow','Left short corner','Right short corner','Left midrange wing','Right midrange wing','Free throw','Close center','Short left','Short right'];for(const spot of extra){if(w.drills.length>=10)break;if(!w.drills.some(d=>d.spot===spot))w.drills.push({...w.drills[0],spot})}}
   w.target=[16,29,30,36].includes(w.id)?75:50;
   if([21,22,26,27,28].includes(w.id))w.target=10;
   w.rounds=w.rounds||([21,22,26,27,28].includes(w.id)?5:2);
