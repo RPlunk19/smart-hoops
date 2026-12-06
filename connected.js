@@ -1,0 +1,24 @@
+(function(g){'use strict';
+// No signaling server, STUN, TURN, accounts or external dependencies.
+// Exchange complete ICE descriptions manually on a shared local network.
+function encode(d){return btoa(unescape(encodeURIComponent(JSON.stringify({type:d.type,sdp:d.sdp}))))}
+function decode(s,type){let d=JSON.parse(decodeURIComponent(escape(atob(s.trim()))));if(d.type!==type||typeof d.sdp!=='string'||d.sdp.length>100000)throw Error('Invalid '+type+' pairing code.');return d}
+function gather(pc){return new Promise((resolve,reject)=>{if(pc.iceGatheringState==='complete')return resolve();let timer=setTimeout(()=>{cleanup();reject(Error('Pairing timed out. Try again on the same Wi-Fi.'))},15000);function cleanup(){clearTimeout(timer);pc.removeEventListener('icegatheringstatechange',check)}function check(){if(pc.iceGatheringState==='complete'){cleanup();resolve()}}pc.addEventListener('icegatheringstatechange',check)})}
+function snapshot(s,revision){if(!s)return {revision,ended:true};let d=s.drills[s.index],total=s.drills.reduce((n,x)=>n+x.n,0);return {revision,name:s.name,spot:d?.spot||'',type:d?.name||'',round:d?.round||s.rounds||1,rounds:s.rounds||1,remaining:d?d.n-s.shots.filter(x=>x.drill===s.index).length:0,attempts:s.shots.length,makes:s.shots.filter(x=>x.make).length,total,complete:!d}}
+function accept(s,revision,m){if(!s||!m||m.kind!=='command'||m.revision!==revision||!['make','miss','undo'].includes(m.action))return false;return m.action==='undo'?s.shots.length>0:s.index<s.drills.length}
+const api={encode,decode,snapshot,accept};if(typeof module!=='undefined'){module.exports=api;return}
+g.HoopsLink=function({getSession,apply,onChange,onState}){
+let pc=null,ch=null,role=null,revision=0,remote=null,busy=false,status='Not connected',generation=0;
+function notify(){onChange({role,status,remote,busy,connected:ch?.readyState==='open'&&pc?.connectionState==='connected'})}
+function send(m){if(ch?.readyState!=='open')return false;try{ch.send(JSON.stringify(m));return true}catch{return false}}
+function publish(){if(role==='host'){revision++;send({kind:'state',state:snapshot(getSession(),revision)})}}
+function close(){generation++;if(ch){ch.onclose=null;ch.onmessage=null;ch.close()}if(pc){pc.onconnectionstatechange=null;pc.close()}pc=null;ch=null;role=null;remote=null;busy=false;status='Not connected';notify()}
+function bind(channel){ch=channel;ch.onopen=()=>{status='Connected';if(role==='host')publish();notify()};ch.onclose=()=>{status='Disconnected — re-pair or continue manually';busy=false;notify()};ch.onerror=()=>{status='Connection error';busy=false;notify()};ch.onmessage=e=>{let m;try{m=JSON.parse(e.data)}catch{return}if(role==='host'&&m.kind==='command'){if(accept(getSession(),revision,m)){revision++;apply(m.action);send({kind:'state',state:snapshot(getSession(),revision)})}else send({kind:'state',state:snapshot(getSession(),revision)})}else if(role==='controller'&&m.kind==='state'&&m.state&&Number.isInteger(m.state.revision)){if(!remote||m.state.revision>=remote.revision){remote=m.state;busy=false;onState(remote);notify()}}}}
+function begin(r){close();if(!g.RTCPeerConnection)throw Error('This browser does not support direct connections.');role=r;status='Pairing';revision=0;pc=new RTCPeerConnection({iceServers:[]});let p=pc;p.onconnectionstatechange=()=>{if(pc!==p)return;status=p.connectionState==='connected'?'Connected':p.connectionState==='failed'||p.connectionState==='disconnected'?'Connection lost — re-pair or continue manually':p.connectionState;notify()};notify();return p}
+async function offer(){let p=begin('host');bind(p.createDataChannel('smart-hoops',{ordered:true}));await p.setLocalDescription(await p.createOffer());await gather(p);if(pc!==p)throw Error('Pairing canceled');return encode(p.localDescription)}
+async function answer(code){let d=decode(code,'offer'),p=begin('controller');p.ondatachannel=e=>{if(pc===p)bind(e.channel)};await p.setRemoteDescription(d);await p.setLocalDescription(await p.createAnswer());await gather(p);if(pc!==p)throw Error('Pairing canceled');return encode(p.localDescription)}
+async function finish(code){if(role!=='host'||!pc)throw Error('Create an athlete pairing code first.');await pc.setRemoteDescription(decode(code,'answer'));status='Connecting';notify()}
+function command(action){if(role!=='controller'||busy||!remote||remote.ended||ch?.readyState!=='open'||pc?.connectionState!=='connected')return;busy=true;let rev=remote.revision,gen=generation;if(!send({kind:'command',action,revision:rev})){busy=false;notify();return}notify();setTimeout(()=>{if(gen===generation&&busy&&remote?.revision===rev){status='No acknowledgement — disconnect and re-pair to reconcile counts';notify()}},5000)}
+return {offer,answer,finish,command,publish,close,get role(){return role},get connected(){return ch?.readyState==='open'&&pc?.connectionState==='connected'}};
+};
+})(globalThis);
