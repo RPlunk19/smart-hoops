@@ -59,8 +59,59 @@ workouts.push(
 {id:35,category:'Catch and shoot',name:'Elbow and Short Corner Circuit',rounds:3,pattern:'sequential',drills:['Left elbow','Right elbow','Left short corner','Right short corner','Free throw'].map(s=>drill('Set shot',s,5,'Prepare your feet before shooting.'))},
 {id:36,category:'Movement',name:'Random Range Ladder',rounds:3,pattern:'random',drills:['Close center','Short left','Short right','Left elbow','Right elbow','Left wing','Right wing','Top'].map(s=>drill('Movement shot',s,3,'Move at a controlled pace and stop before shooting.'))}
 );
+// Original workouts use 5–10 distinct shooting stations per round wherever
+// practical. A focused workout may use fewer stations and a shorter round.
+const stationSets={
+1:['Close left','Close center','Close right','Short left','Short right'],
+2:['Close left','Close center','Close right','Short left','Short right'],
+3:['Close left','Close center','Close right','Short left','Short right'],
+4:['Close left','Close center','Close right','Short center','Midrange center'],
+6:['Left midrange wing','Right midrange wing','Left wing','Right wing','Midrange center'],
+7:['Left short corner','Right short corner','Left corner','Right corner','Close center'],
+8:['Close center','Short center','Midrange center','Top','Free throw'],
+10:['Left wing','Right wing','Left corner','Right corner','Top'],
+11:['Left elbow','Right elbow','Left wing','Right wing','Top'],
+12:['Left elbow','Right elbow','Left wing','Right wing','Top'],
+13:['Left elbow','Right elbow','Left midrange wing','Right midrange wing','Top'],
+14:['Left elbow','Right elbow','Left wing','Right wing','Top'],
+15:['Left elbow','Right elbow','Left midrange wing','Right midrange wing','Top'],
+17:['Left short corner','Right short corner','Left midrange wing','Right midrange wing','Top'],
+18:['Left corner','Right corner','Left short corner','Right short corner','Top'],
+19:['Left elbow','Right elbow','Left wing','Right wing','Midrange center'],
+20:['Left elbow','Right elbow','Left wing','Right wing','Top'],
+21:['Strong side'],22:['Weak side'],23:['Left layup','Right layup','Close left','Close right','Close center'],
+24:['Short left','Short center','Short right','Close left','Close right'],
+25:['Close left','Close right','Close center','Left short corner','Right short corner'],
+26:['Free throw'],27:['Free throw'],28:['Free throw'],
+29:['Close center','Left elbow','Right elbow','Left wing','Right wing','Free throw'],
+34:['Left layup','Right layup','Short left','Short right','Close center']
+};
+for(const w of workouts){
+  w.origin='original';
+  if(stationSets[w.id])w.drills=stationSets[w.id].map(s=>({...w.drills[0],spot:s}));
+  if(w.id===31){w.target=50;continue}
+  w.target=[16,29,30,36].includes(w.id)?75:50;
+  if([21,22,26,27,28].includes(w.id))w.target=10;
+  w.rounds=w.rounds||([21,22,26,27,28].includes(w.id)?5:2);
+}
+// Allocate quotas AFTER age/range adaptation, because distinct requested
+// stations can collapse onto the same physical location. Never add unrelated
+// shot types merely to reach a round target.
+function roundBase(w,range,level,options){
+  const adapted=w.drills.map(d=>({...d,spot:adaptSpot(d.spot,range,options.hand)}));
+  if(w.origin==='published'&&w.source&&w.publishedPrescription===true)return adapted;
+  if(w.id===31){const used={};return adapted.map(d=>{let n=Math.min(d.n,10-(used[d.spot]||0));used[d.spot]=(used[d.spot]||0)+n;return {...d,n}}).filter(d=>d.n>0)}
+  const unique=[...new Set(adapted.map(d=>d.spot))];
+  const target=w.target===10?10:level==='youth'?50:level==='advanced'?Math.min(100,w.target+25):w.target;
+  const total=Math.min(target,unique.length*10);
+  const quotas=Object.fromEntries(unique.map((s,i)=>[s,Math.floor(total/unique.length)+(i<total%unique.length?1:0)]));
+  const result=[];
+  for(const spot of unique){let ds=adapted.filter(d=>d.spot===spot),n=quotas[spot];for(let i=0;i<ds.length;i++){let count=Math.floor(n/ds.length)+(i<n%ds.length?1:0);if(count)result.push({...ds[i],n:count})}}
+  if(w.id===27)return result.flatMap(d=>Array.from({length:Math.ceil(d.n/2)},(_,i)=>({...d,n:Math.min(2,d.n-i*2)})));
+  return result;
+}
 const programs=[{name:'Youth foundations',weeks:8,ids:[1,2,3,5,21,22,26,9]},{name:'Build your jump shot',weeks:6,ids:[1,4,5,6,11,12,26,30]},{name:'Complete shooter',weeks:12,ids:[5,11,12,16,17,24,27,29,30]}];
-function plan(id,level,options={}){const w=workouts.find(x=>x.id===id);if(!w)throw Error('Unknown workout');const range=ranges.includes(options.range)?options.range:recommendedRange(options.age,level);const factor={youth:.5,intermediate:1,advanced:1.5}[level]||1;const maxRounds=w.rounds||1;const rounds=Number.isInteger(options.rounds)?Math.max(1,Math.min(10,options.rounds)):((level==='youth'||(options.age&&Number(options.age)<10))&&maxRounds>1?1:maxRounds);const pattern=['sequential','cyclical','random'].includes(options.pattern)?options.pattern:(w.pattern||([16,23].includes(id)?'cyclical':'sequential'));const base=w.drills.map(d=>({...d,spot:adaptSpot(d.spot,range,options.hand),n:w.fixed?d.n:Math.max(2,Math.round(d.n*factor))}));let drills=[];for(let round=1;round<=rounds;round++){let seq=base.flatMap(d=>Array.from({length:d.n},()=>({...d,n:1,round})));if(pattern==='cyclical'){seq=[];for(let i=0;i<Math.max(...base.map(d=>d.n));i++)for(const d of base)if(i<d.n)seq.push({...d,n:1,round})}else if(pattern==='random')seq=shuffle(seq,options.rng||Math.random);else seq=base.map(d=>({...d,round}));drills.push(...seq)}return {...w,range,pattern,rounds,drills};}
+function plan(id,level,options={}){const w=workouts.find(x=>x.id===id);if(!w)throw Error('Unknown workout');const range=ranges.includes(options.range)?options.range:recommendedRange(options.age,level);const maxRounds=w.rounds||1;const rounds=Number.isInteger(options.rounds)?Math.max(1,Math.min(10,options.rounds)):((level==='youth'||(options.age&&Number(options.age)<10))&&maxRounds>1?1:maxRounds);const pattern=['sequential','cyclical','random'].includes(options.pattern)?options.pattern:(w.pattern||([16,23].includes(id)?'cyclical':'sequential'));const base=roundBase(w,range,level,options);let drills=[];for(let round=1;round<=rounds;round++){let seq=base.flatMap(d=>Array.from({length:d.n},()=>({...d,n:1,round})));if(pattern==='cyclical'){seq=[];for(let i=0;i<Math.max(...base.map(d=>d.n));i++)for(const d of base)if(i<d.n)seq.push({...d,n:1,round})}else if(pattern==='random')seq=shuffle(seq,options.rng||Math.random);else seq=base.map(d=>({...d,round}));drills.push(...seq)}return {...w,range,pattern,rounds,shotsPerRound:base.reduce((n,d)=>n+d.n,0),drills};}
 function summary(shots){const n=shots.length,m=shots.filter(x=>x.make).length;return {n,m,p:n?Math.round(m/n*100):0};}
 function addShot(s,make){if(s.index>=s.drills.length)return s;const d=s.drills[s.index];const shots=[...s.shots,{make:!!make,spot:d.spot,drill:s.index,round:d.round||1,range:s.range||'legacy',type:d.name}];let index=s.index;if(shots.filter(x=>x.drill===index).length>=d.n)index++;return {...s,shots,index};}
 function undo(s){if(!s.shots.length)return s;const last=s.shots[s.shots.length-1];return {...s,index:last.drill,shots:s.shots.slice(0,-1)};}
